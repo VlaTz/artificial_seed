@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Наблюдение за агентом</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --line: #e3e6eb; --text: #1d2330; --muted: #6b7385; --soft: #f0f2f5;
+  --accent: #2f6fed; --ok: #1f9d55; --warn: #c27c0e; --err: #d64545;
+  --comp: #7b4fd6; --comp-soft: #f3eefe; --mem: #b7791f; --mem-soft: #fff6e5; --user: #e8f0fe;
+  --mono: ui-monospace, SFMono-Regular, Consolas, "Liberation Mono", monospace;
+  --c-tools: #9aa5b8; --c-system: #5b6b8c; --c-task: #2f6fed; --c-summary: #7b4fd6; --c-tools_block: #b18cf0; --c-tail: #1f9d55; --c-state: #c27c0e;
+}
+* { box-sizing: border-box; }
+body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
+header { display: flex; align-items: center; gap: 18px; padding: 0 16px; height: 48px; background: #151a26; color: #e9edf5; flex: none; }
+header .logo { font-weight: 650; letter-spacing: .2px; }
+header nav button { background: none; border: 0; color: #aab3c5; font: inherit; padding: 14px 6px; cursor: pointer; border-bottom: 2px solid transparent; }
+header nav button.active { color: #fff; border-bottom-color: var(--accent); }
+header .right { margin-left: auto; font-size: 12px; color: #aab3c5; }
+.layout { flex: 1; display: grid; grid-template-columns: 290px minmax(0, 1fr) 330px; min-height: 0; }
+.layout.bench { grid-template-columns: 290px minmax(0, 1fr); }
+aside, .inspector { background: var(--panel); border-right: 1px solid var(--line); overflow: auto; min-height: 0; }
+.inspector { border-right: 0; border-left: 1px solid var(--line); padding: 12px 14px; }
+main { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.side-head { padding: 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 8px; position: sticky; top: 0; background: var(--panel); z-index: 1; }
+button.primary { background: var(--accent); color: #fff; border: 0; border-radius: 6px; padding: 8px 12px; font: inherit; font-weight: 600; cursor: pointer; }
+button.primary:disabled { opacity: .5; cursor: default; }
+button.ghost { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; color: var(--text); }
+button.danger { background: var(--panel); border: 1px solid var(--err); color: var(--err); border-radius: 6px; padding: 6px 10px; font: inherit; cursor: pointer; }
+.seg { display: flex; gap: 4px; }
+.seg button { flex: 1; border: 1px solid var(--line); background: var(--panel); border-radius: 6px; padding: 4px 0; font-size: 12px; cursor: pointer; color: var(--muted); }
+.seg button.active { background: var(--soft); color: var(--text); font-weight: 600; }
+.run-item { padding: 9px 12px; border-bottom: 1px solid var(--soft); cursor: pointer; }
+.run-item:hover { background: var(--soft); }
+.run-item.active { background: #e9effc; }
+.run-item .t { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-item .m { font-size: 11.5px; color: var(--muted); display: flex; gap: 6px; align-items: center; margin-top: 2px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; background: var(--muted); flex: none; }
+.dot.running { background: var(--accent); animation: pulse 1.2s infinite; }
+.dot.done, .dot.idle { background: var(--ok); }
+.dot.bad { background: var(--err); }
+@keyframes pulse { 50% { opacity: .35; } }
+.badge { font-size: 11px; padding: 1px 6px; border-radius: 10px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+.badge.ok { background: #e6f6ec; color: var(--ok); } .badge.err { background: #fdecec; color: var(--err); }
+.badge.comp { background: var(--comp-soft); color: var(--comp); } .badge.mem { background: var(--mem-soft); color: var(--mem); }
+.badge.acc { background: #e8f0fe; color: var(--accent); }
+.run-head { padding: 10px 18px; border-bottom: 1px solid var(--line); background: var(--panel); display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.run-head h2 { font-size: 15px; margin: 0; font-weight: 600; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filters { margin-left: auto; display: flex; gap: 10px; font-size: 12px; color: var(--muted); }
+.filters label { display: flex; gap: 4px; align-items: center; cursor: pointer; }
+#timeline { flex: 1; overflow: auto; padding: 16px 18px 24px; }
+.empty { color: var(--muted); text-align: center; margin-top: 80px; }
+.ev { margin: 0 0 10px; max-width: 980px; }
+.bubble { padding: 9px 12px; border-radius: 10px; white-space: pre-wrap; word-break: break-word; }
+.ev-user { display: flex; justify-content: flex-end; }
+.ev-user .bubble { background: var(--user); max-width: 80%; }
+.ev-assistant .bubble { background: var(--panel); border: 1px solid var(--line); }
+.md-bubble { white-space: normal; }
+.md > :first-child { margin-top: 0; } .md > :last-child { margin-bottom: 0; }
+.md p { margin: 0 0 8px; white-space: pre-wrap; }
+.md h3, .md h4, .md h5, .md h6, .md h7, .md h8 { margin: 12px 0 6px; line-height: 1.3; }
+.md h3 { font-size: 1.15em; } .md h4 { font-size: 1.05em; } .md h5, .md h6 { font-size: 1em; }
+.md ul, .md ol { margin: 0 0 8px; padding-left: 22px; } .md li { margin: 2px 0; } .md li.task { list-style: none; margin-left: -18px; }
+.md code { background: rgba(127,127,127,.15); padding: 1px 4px; border-radius: 4px; font-size: .92em; }
+.md pre.code { background: rgba(127,127,127,.12); padding: 8px 10px; border-radius: 6px; overflow-x: auto; margin: 0 0 8px; white-space: pre; }
+.md pre.code code { background: none; padding: 0; }
+.md blockquote { margin: 0 0 8px; padding: 2px 10px; border-left: 3px solid var(--line); color: var(--muted); }
+.md hr { border: 0; border-top: 1px solid var(--line); margin: 10px 0; }
+.md-scroll { overflow-x: auto; margin: 0 0 8px; }
+.md table.md-table { border-collapse: collapse; font-size: .95em; }
+.md table.md-table th, .md table.md-table td { border: 1px solid var(--line); padding: 3px 8px; text-align: left; vertical-align: top; }
+.md a { color: var(--accent); }
+.ev-assistant .calls { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.who { font-size: 11px; color: var(--muted); margin-bottom: 3px; }
+.meta { font: 11.5px var(--mono); color: var(--muted); padding: 1px 2px; }
+.meta.sum { color: var(--comp); }
+.card { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; }
+.card > summary, .card .hd { padding: 7px 10px; cursor: pointer; display: flex; gap: 8px; align-items: center; list-style: none; font-size: 13px; }
+.card > summary::-webkit-details-marker { display: none; }
+.card .bd { padding: 0 10px 10px; }
+.tool-name { font: 600 12.5px var(--mono); }
+.tool-preview { color: var(--muted); font: 12px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; min-width: 0; }
+pre { font: 12px/1.45 var(--mono); background: var(--soft); border-radius: 6px; padding: 8px 10px; margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; max-height: 420px; overflow: auto; }
+.lbl { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .4px; margin-top: 8px; }
+.ev-tool.err .card { border-color: #f2c4c4; }
+.ev-comp .card { border: 1px solid #d9cbf7; background: var(--comp-soft); }
+.ev-comp .ttl { font-weight: 650; color: var(--comp); }
+.ev-mem .card { border: 1px solid #f1d7a6; background: var(--mem-soft); }
+.ev-mem .ttl { font-weight: 650; color: var(--mem); }
+.bars { margin: 6px 0; display: grid; grid-template-columns: 52px 1fr; gap: 4px 8px; align-items: center; font-size: 11.5px; color: var(--muted); }
+.bar { height: 14px; background: #ece9f5; border-radius: 3px; position: relative; overflow: hidden; display: flex; }
+.bar .seg-b { height: 100%; }
+.bar .thr { position: absolute; top: 0; bottom: 0; border-left: 2px dashed var(--err); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); margin-top: 2px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.chip { font: 11.5px var(--mono); padding: 1px 6px; border-radius: 4px; background: var(--soft); border: 1px solid var(--line); }
+.chip.gone { text-decoration: line-through; color: var(--muted); }
+.ev-notice { font-size: 12.5px; color: #2b5cc7; background: #eef3fe; border-radius: 6px; padding: 5px 10px; }
+.ev-error { font-size: 12.5px; color: var(--err); background: #fdecec; border-radius: 6px; padding: 6px 10px; white-space: pre-wrap; }
+.ev-end { font-size: 12.5px; border-left: 3px solid var(--ok); padding: 4px 10px; color: var(--muted); }
+.ev-end.bad { border-left-color: var(--err); }
+.hide-llm .f-llm, .hide-load .f-load, .hide-harness .f-harness { display: none; }
+.statusbar { padding: 6px 18px; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); background: var(--panel); min-height: 30px; display: flex; gap: 8px; align-items: center; }
+.spinner { width: 12px; height: 12px; border: 2px solid #c9d4ee; border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+.composer { display: flex; gap: 8px; padding: 10px 18px 14px; background: var(--panel); border-top: 1px solid var(--line); }
+.composer textarea { flex: 1; resize: none; height: 54px; font: inherit; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.composer .btns { display: flex; flex-direction: column; gap: 6px; }
+.stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.stat { background: var(--soft); border-radius: 8px; padding: 7px 9px; }
+.stat .v { font-size: 16px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.stat .k { font-size: 11px; color: var(--muted); }
+.insp-h { font-size: 12px; font-weight: 650; text-transform: uppercase; letter-spacing: .4px; color: var(--muted); margin: 16px 0 6px; }
+.list-row { font-size: 12.5px; padding: 5px 6px; border-radius: 5px; cursor: pointer; display: flex; gap: 6px; }
+.list-row:hover { background: var(--soft); }
+svg text { font: 10px system-ui, sans-serif; fill: var(--muted); }
+.form { padding: 12px; display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.form label { display: flex; flex-direction: column; gap: 3px; color: var(--muted); font-size: 12px; }
+.form input[type=number], .form input[type=text], .form select, .form textarea { font: inherit; color: var(--text); padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.form .row { display: flex; gap: 8px; } .form .row > * { flex: 1; min-width: 0; }
+.form input[type=number], .form input[type=text] { width: 100%; min-width: 0; }
+@media (max-width: 1150px) {
+  .layout { grid-template-columns: 230px minmax(0, 1fr) 280px; }
+  .layout.bench { grid-template-columns: 250px minmax(0, 1fr); }
+}
+@media (max-width: 900px) {
+  .layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .layout aside { max-height: 30vh; } .inspector { display: none; }
+}
+.form .check { flex-direction: row; align-items: center; gap: 6px; color: var(--text); font-size: 13px; }
+.modal-bg { position: fixed; inset: 0; background: rgba(20, 24, 33, .45); display: flex; align-items: center; justify-content: center; z-index: 10; }
+.modal { background: var(--panel); border-radius: 10px; width: min(760px, 94vw); max-height: 88vh; display: flex; flex-direction: column; box-shadow: 0 12px 40px rgba(0,0,0,.25); }
+.modal .mh { padding: 12px 16px; border-bottom: 1px solid var(--line); display: flex; align-items: center; font-weight: 600; }
+.modal .mh button { margin-left: auto; }
+.modal .mb { overflow: auto; padding: 4px 16px 16px; }
+table.t { border-collapse: collapse; width: 100%; font-size: 12.5px; background: var(--panel); }
+table.t th, table.t td { border-bottom: 1px solid var(--line); padding: 6px 8px; text-align: left; white-space: nowrap; }
+table.t th { color: var(--muted); font-weight: 600; font-size: 11.5px; position: sticky; top: 0; background: var(--panel); }
+table.t tr.click { cursor: pointer; } table.t tr.click:hover td { background: var(--soft); }
+.pad { padding: 16px 18px; overflow: auto; flex: 1; }
+.err-text { color: var(--err); font-size: 12.5px; }
+.doc { max-width: 980px; font-size: 13.5px; }
+.doc h2 { font-size: 18px; margin: 0 0 6px; } .doc h3 { font-size: 14px; margin: 18px 0 6px; }
+.doc p { margin: 4px 0; } .doc ul { margin: 4px 0; padding-left: 20px; } .doc li { margin: 3px 0; }
+.doc td:first-child { white-space: nowrap; font-weight: 600; } .doc td { white-space: normal; vertical-align: top; }
+.hint { font-size: 12px; color: var(--muted); }
+</style>
+</head>
+<body>
+<header>
+  <span class="logo">Наблюдение за агентом</span>
+  <nav><button id="nav-runs" class="active">Запуски и чат</button><button id="nav-bench">Бенчмарки</button></nav>
+  <span class="right" id="model-info"></span>
+</header>
+<div class="layout" id="layout"></div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ helpers
+const $ = (s, el = document) => el.querySelector(s);
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === null || v === undefined || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") el.innerHTML = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false) el.append(c instanceof Node ? c : String(c));
+  return el;
+}
+// Markdown -> DOM nodes (never innerHTML: the text comes from the model). Headings, lists, code, tables,
+// quotes, rules, **bold**, *italic*, `code`, ~~strike~~ and http(s) links.
+function mdInline(s) {
+  const out = [], re = /(`+)([\s\S]*?)\1|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*\s][^*]*?)\*|(?<![\w])_([^_\s][^_]*?)_(?![\w])|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'"])/g;
+  let last = 0, m;
+  while ((m = re.exec(s))) {
+    if (m.index > last) out.push(s.slice(last, m.index));
+    if (m[1]) out.push(h("code", {}, m[2]));
+    else if (m[3] || m[4]) out.push(h("strong", {}, ...mdInline(m[3] || m[4])));
+    else if (m[5]) out.push(h("del", {}, ...mdInline(m[5])));
+    else if (m[6] || m[7]) out.push(h("em", {}, ...mdInline(m[6] || m[7])));
+    else if (m[8]) out.push(h("a", { href: m[9], target: "_blank", rel: "noopener noreferrer" }, ...mdInline(m[8])));
+    else out.push(h("a", { href: m[10], target: "_blank", rel: "noopener noreferrer" }, m[10]));
+    last = re.lastIndex;
+  }
+  if (last < s.length) out.push(s.slice(last));
+  return out;
+}
+function md(text) {
+  const root = h("div", { class: "md" }), lines = String(text ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const isTableSep = l => /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/.test(l);
+  const cells = l => l.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+  const listRe = /^(\s*)([-*+]|\d+[.)])\s+(.*)$/;
+  let i = 0, para = [];
+  const flush = () => { if (para.length) { root.append(h("p", {}, ...mdInline(para.join("\n")))); para = []; } };
+  while (i < lines.length) {
+    const l = lines[i];
+    let m;
+    if ((m = l.match(/^\s*(```|~~~)\s*([\w+-]*)/))) {          // fenced code
+      flush(); const fence = m[1], body = []; i++;
+      while (i < lines.length && !lines[i].trim().startsWith(fence)) body.push(lines[i++]);
+      i++; root.append(h("pre", { class: "code" }, h("code", {}, body.join("\n")))); continue;
+    }
+    if (!l.trim()) { flush(); i++; continue; }
+    if ((m = l.match(/^(#{1,6})\s+(.*?)\s*#*\s*$/))) { flush(); root.append(h("h" + Math.min(6, m[1].length + 2), {}, ...mdInline(m[2]))); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); root.append(h("hr")); i++; continue; }
+    if (l.includes("|") && i + 1 < lines.length && isTableSep(lines[i + 1])) {   // table
+      flush(); const head = cells(l), tb = h("table", { class: "md-table" }); i += 2;
+      tb.append(h("tr", {}, ...head.map(c => h("th", {}, ...mdInline(c)))));
+      while (i < lines.length && lines[i].includes("|") && lines[i].trim()) tb.append(h("tr", {}, ...cells(lines[i++]).map(c => h("td", {}, ...mdInline(c)))));
+      root.append(h("div", { class: "md-scroll" }, tb)); continue;
+    }
+    if (/^\s*>/.test(l)) {                                       // quote
+      flush(); const body = [];
+      while (i < lines.length && /^\s*>/.test(lines[i])) body.push(lines[i++].replace(/^\s*>\s?/, ""));
+      root.append(h("blockquote", {}, md(body.join("\n")))); continue;
+    }
+    if (listRe.test(l)) {                                        // list (nested by indentation)
+      flush(); const stack = [];
+      while (i < lines.length && (listRe.test(lines[i]) || (lines[i].trim() && /^\s{2,}/.test(lines[i]) && stack.length))) {
+        const lm = lines[i].match(listRe);
+        if (!lm) { const li = stack[stack.length - 1].list.lastChild; li.append(h("br"), ...mdInline(lines[i].trim())); i++; continue; }
+        const indent = lm[1].replace(/\t/g, "  ").length, ordered = /\d/.test(lm[2]);
+        while (stack.length && indent < stack[stack.length - 1].indent) stack.pop();
+        let top = stack[stack.length - 1];
+        if (!top || indent > top.indent) {
+          const list = h(ordered ? "ol" : "ul", ordered && parseInt(lm[2]) !== 1 ? { start: parseInt(lm[2]) } : {});
+          (top ? top.list.lastChild : root).append(list);
+          stack.push(top = { indent, list });
+        }
+        const item = lm[3].match(/^\[([ xX])\]\s+(.*)$/);
+        top.list.append(item ? h("li", { class: "task" }, (item[1] === " " ? "☐ " : "☑ "), ...mdInline(item[2])) : h("li", {}, ...mdInline(lm[3])));
+        i++;
+      }
+      continue;
+    }
+    para.push(l); i++;
+  }
+  flush();
+  return root;
+}
+const fmt = n => (n === null || n === undefined || isNaN(n)) ? "–" : Math.round(n).toLocaleString("ru-RU");
+const kfmt = n => n >= 10000 ? (n / 1000).toLocaleString("ru-RU", { maximumFractionDigits: 1 }) + " тыс" : fmt(n);
+const money = c => (c === null || c === undefined || isNaN(c)) ? "–" : "$" + (c >= 1 ? c.toFixed(2) : c >= 0.01 ? c.toFixed(3) : c > 0 ? c.toFixed(5) : "0");
+const pct = (a, b) => b ? Math.round(100 * a / b) + "%" : "–";
+const json = o => JSON.stringify(o, null, 2);
+const TOKEN = "__HARNESS_TOKEN__";  // replaced by the server; POST requests must carry it
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json", "X-Harness-Token": TOKEN }, ...opts,
+                                body: opts.body ? JSON.stringify(opts.body) : undefined });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+const statusClass = s => s === "running" ? "running" : (s === "done" || s === "idle" || /^score 1(\.0)?$/.test(s || "")) ? "done"
+  : /error|overflow|stuck|failed|crash|budget|empty/.test(s || "") ? "bad" : "";
+const STATUS = { running: "выполняется", done: "готово", idle: "ожидает", stopped: "остановлен", error: "ошибка", failed: "сбой",
+  max_steps: "лимит шагов", stuck: "зациклился", token_budget: "бюджет токенов", context_overflow: "переполнение контекста",
+  llm_error: "ошибка LLM", empty_reply: "пустой ответ", crashed: "упал", unknown: "неизвестно" };
+const tStatus = s => { s = String(s ?? ""); if (STATUS[s]) return STATUS[s]; const m = s.match(/^score (.+)$/); return m ? "счёт " + m[1] : s; };
+const KIND = { session: "чат", bench: "бенчмарк", cli: "CLI" };
+const REASON = { threshold: "порог", overflow: "переполнение", emergency: "аварийное" };
+const METHOD = { prefix: "префикс", transcript: "стенограмма", mechanical: "механическое", none: "без саммари" };
+const STAGE = { masking: "маскирование выводов", summary: "саммари от модели", state: "состояние агента", masking_all: "маскирование всего, кроме последнего хода" };
+const STRATEGY = { hybrid: "гибридное", masking: "без LLM", summary: "саммари каждый раз" };
+const ROLE = { user: "пользователь", assistant: "ассистент", tool: "инструмент", system: "система" };
+const short = (s, n = 140) => { s = String(s ?? ""); return s.length > n ? s.slice(0, n) + "…" : s; };
+
+// ------------------------------------------------------------------ state
+const S = { view: "runs", runs: [], filter: "all", run: null, es: null, events: [], lastId: -1, cfg: null,
+            bench: [], benchSel: null, statsTimer: null, nav: { compactions: [], memory: [] } };
+
+// ------------------------------------------------------------------ layout / views
+function setView(v) {
+  S.view = v;
+  $("#nav-runs").classList.toggle("active", v === "runs");
+  $("#nav-bench").classList.toggle("active", v === "bench");
+  if (v === "runs") renderRunsView(); else renderBenchView();
+}
+$("#nav-runs").onclick = () => { location.hash = S.run ? "run=" + S.run : ""; setView("runs"); };
+$("#nav-bench").onclick = () => { location.hash = S.benchSel ? "bench=" + S.benchSel : "bench"; setView("bench"); };
+
+function renderRunsView() {
+  const L = $("#layout"); L.className = "layout"; L.innerHTML = "";
+  L.append(
+    h("aside", {},
+      h("div", { class: "side-head" },
+        h("button", { class: "primary", onclick: openNewSession }, "+ Новая чат-сессия"),
+        h("div", { class: "seg", id: "run-filter" },
+          ...["all", "session", "bench", "cli"].map(f => h("button", { class: S.filter === f ? "active" : "", onclick: () => { S.filter = f; renderRunList(); } },
+            { all: "Все", session: "Чаты", bench: "Бенчмарки", cli: "CLI" }[f])))),
+      h("div", { id: "run-list" })),
+    h("main", {},
+      h("div", { class: "run-head", id: "run-head" }),
+      h("div", { id: "timeline" }, h("div", { class: "empty" }, "Выберите запуск слева или начните новую чат-сессию.")),
+      h("div", { class: "statusbar", id: "statusbar" }),
+      h("div", { id: "composer-slot" })),
+    h("div", { class: "inspector", id: "inspector" }));
+  renderRunList();
+  if (S.run) openRun(S.run, true);
+}
+
+function renderRunList() {
+  const box = $("#run-list"); if (!box) return;
+  document.querySelectorAll("#run-filter button").forEach((b, i) => b.classList.toggle("active", ["all", "session", "bench", "cli"][i] === S.filter));
+  box.innerHTML = "";
+  const runs = S.runs.filter(r => S.filter === "all" || r.kind === S.filter);
+  if (!runs.length) box.append(h("div", { class: "empty", style: "margin-top:30px" }, "Запусков пока нет"));
+  for (const r of runs) {
+    box.append(h("div", { class: "run-item" + (r.id === S.run ? " active" : ""), onclick: () => { location.hash = "run=" + r.id; openRun(r.id); } },
+      h("div", { class: "t", title: r.title }, r.kind === "bench" ? r.id.split("/").slice(2).join(" / ") + " — " + r.title : r.title),
+      h("div", { class: "m" }, h("span", { class: "dot " + statusClass(r.status) }), tStatus(r.status),
+        h("span", { class: "badge" }, KIND[r.kind] || r.kind), h("span", { class: "badge" }, r.mode),
+        r.kind === "bench" ? h("span", { class: "badge" }, r.batch) : null)));
+  }
+}
+
+async function pollRuns() {
+  try { S.runs = await api("/api/runs"); } catch (e) { return; }
+  if (S.view === "runs") { renderRunList(); renderComposer(); }
+}
+
+// ------------------------------------------------------------------ run trace
+function openRun(id, keep) {
+  if (S.es) { S.es.close(); S.es = null; }
+  S.run = id; S.events = []; S.lastId = -1; S.nav = { compactions: [], memory: [] };
+  if (S.view !== "runs") return;
+  renderRunList();
+  const tl = $("#timeline"); tl.innerHTML = "";
+  applyFilters();
+  renderHead(); renderComposer(); renderStats();
+  S.es = new EventSource("/api/stream?run=" + encodeURIComponent(id));
+  S.es.onmessage = e => {
+    const id_ = Number(e.lastEventId);
+    if (id_ <= S.lastId) return;
+    S.lastId = id_;
+    let ev; try { ev = JSON.parse(e.data); } catch { return; }
+    ev._i = S.events.length;
+    S.events.push(ev);
+    appendEvent(ev);
+    scheduleStats();
+  };
+}
+
+function renderHead() {
+  const r = S.runs.find(x => x.id === S.run) || { title: S.run, mode: "", status: "" };
+  const start = S.events.find(e => e.kind === "run_start");
+  const el = $("#run-head"); if (!el) return;
+  el.innerHTML = "";
+  el.append(h("h2", { title: r.title }, (start && start.task) ? short(start.task, 90) : r.title),
+    h("span", { class: "badge" }, KIND[r.kind] || r.kind || ""), h("span", { class: "badge acc" }, r.mode || ""),
+    h("span", { class: "filters" },
+      ...[["llm", "вызовы LLM"], ["load", "загрузка схем"], ["harness", "заметки харнесса"]].map(([k, label]) =>
+        h("label", {}, h("input", { type: "checkbox", checked: !S["hide_" + k], onchange: ev => { S["hide_" + k] = !ev.target.checked; applyFilters(); } }), label))));
+}
+function applyFilters() {
+  const tl = $("#timeline"); if (!tl) return;
+  tl.classList.toggle("hide-llm", !!S.hide_llm); tl.classList.toggle("hide-load", !!S.hide_load); tl.classList.toggle("hide-harness", !!S.hide_harness);
+}
+
+function nearBottom(el) { return el.scrollHeight - el.scrollTop - el.clientHeight < 120; }
+function appendEvent(ev) {
+  const tl = $("#timeline"); if (!tl) return;
+  if (tl.firstChild && tl.firstChild.classList && tl.firstChild.classList.contains("empty")) tl.innerHTML = "";
+  const stick = nearBottom(tl);
+  const node = renderEvent(ev);
+  if (node) { node.dataset.i = ev._i; tl.append(node); }
+  if (ev.kind === "run_start") renderHead();
+  if (stick) tl.scrollTop = tl.scrollHeight;
+}
+
+function details(summaryKids, bodyKids, open = false, cls = "card") {
+  return h("details", { class: cls, open }, h("summary", {}, ...summaryKids), h("div", { class: "bd" }, ...bodyKids));
+}
+
+function renderEvent(e) {
+  switch (e.kind) {
+    case "run_start": {
+      const st = e.settings || {};
+      const chips = [st.mode || st.tool_mode, st.compaction ? "сжатие вкл." : (st.mode ? null : "сжатие выкл."),
+        e.window ? "окно " + fmt(e.window) : null, e.threshold ? "сжатие с " + fmt(e.threshold) : null,
+        st.model ? "модель " + st.model : null].filter(Boolean);
+      const sbx = st.sandbox === "docker" ? h("span", { class: "badge ok", title: "команды агента выполняются в изолированном контейнере" }, "Docker-песочница" + (st.sandbox_network === "none" ? ", без сети" : ""))
+        : st.sandbox === "none" ? h("span", { class: "badge err", title: "команды агента выполняются прямо на этом компьютере" }, "без изоляции") : null;
+      const bySource = {};
+      for (const c of e.catalog || []) bySource[c.source] = (bySource[c.source] || 0) + 1;
+      return h("div", { class: "ev" }, details(
+        [h("b", {}, "Сессия начата"), sbx, ...chips.map(c => h("span", { class: "badge" }, c))],
+        [h("div", { class: "lbl" }, `Нативные инструменты (${(e.native_tools || []).length}) — неизменны до сжатия`),
+         h("div", { class: "chips" }, ...(e.native_tools || []).map(t => h("span", { class: "chip" }, t))),
+         Object.keys(bySource).length ? h("div", { class: "lbl" }, "Каталог (подгружается по запросу)") : null,
+         h("div", { class: "chips" }, ...Object.entries(bySource).map(([s, n]) => h("span", { class: "chip" }, `${s}: ${n}`))),
+         h("div", { class: "lbl" }, "Системный промпт"), h("pre", {}, e.system_prompt || "")]));
+    }
+    case "user_message":
+      return h("div", { class: "ev ev-user" }, h("div", { style: "max-width:80%" },
+        h("div", { class: "who", style: "text-align:right" }, "пользователь"), h("div", { class: "bubble" }, e.text)));
+    case "prefetch":
+      return h("div", { class: "ev ev-user f-load" }, h("div", { style: "max-width:80%" }, details(
+        [h("span", { class: "badge acc" }, "харнесс подобрал инструменты"), h("span", { class: "meta" }, `схем добавлено к сообщению: ${(e.tools || []).length} — ${(e.tools || []).join(", ")}`)],
+        [h("pre", {}, e.text)])));
+    case "llm_call": {
+      const cached = e.cached_tokens ? ` (из кэша ${fmt(e.cached_tokens)} · ${pct(e.cached_tokens, e.prompt_tokens)})` : "";
+      const pref = e.purpose === "summary" ? "" : (e.prefix_stable ? " · префикс ✓" : " · префикс пересчитан");
+      return h("div", { class: "ev meta f-llm" + (e.purpose === "summary" ? " sum" : "") },
+        `${e.purpose === "summary" ? "вызов для саммари" : "LLM, шаг " + e.step} · промпт ${fmt(e.prompt_tokens)}${cached} · ответ ${fmt(e.completion_tokens)}${e.reasoning_tokens ? ` (рассуждения ${fmt(e.reasoning_tokens)})` : ""}${e.cost != null ? " · " + money(e.cost) : ""} · ${e.latency} с${pref}`);
+    }
+    case "assistant": {
+      const calls = (e.tool_calls || []).map(c => c.function && c.function.name);
+      if (!e.content && calls.length) return h("div", { class: "ev meta f-llm" }, "ассистент → " + calls.join(", "));
+      return h("div", { class: "ev ev-assistant" }, h("div", { class: "who" }, "ассистент · шаг " + e.step + (e.finish_reason === "length" ? " · обрезано по max_tokens" : "")),
+        h("div", { class: "bubble md-bubble" }, e.content ? md(e.content) : "(пустой ответ)"),
+        calls.length ? h("div", { class: "calls" }, "→ " + calls.join(", ")) : null);
+    }
+    case "tool_call": {
+      const via = e.via === "call_tool" ? h("span", { class: "badge acc" }, "через call_tool") : e.via === "rerouted" ? h("span", { class: "badge acc" }, "перенаправлен") : null;
+      const argStr = typeof e.args === "string" ? e.args : JSON.stringify(e.args || {});
+      return h("div", { class: "ev ev-tool" + (e.ok ? "" : " err") }, details(
+        [h("span", { class: "tool-name" }, e.tool || "?"), via, h("span", { class: "badge " + (e.ok ? "ok" : "err") }, e.ok ? "ок" : "ошибка"),
+         h("span", { class: "tool-preview" }, short(argStr, 160)), e.duration !== undefined ? h("span", { class: "meta" }, e.duration + " с") : null],
+        [h("div", { class: "lbl" }, "аргументы"), h("pre", {}, typeof e.args === "string" ? e.args : json(e.args || {})),
+         h("div", { class: "lbl" }, `результат (${fmt(e.chars || (e.text || "").length)} симв.)`),
+         e.display_text ? h("div", { class: "meta" }, "перекодировано для чтения: main.py прочитал вывод cmd.exe в неверной кодировке, модель видела «кракозябры»") : null,
+         h("pre", {}, e.display_text || e.text || "")], !e.ok));
+    }
+    case "compaction_start":
+      return h("div", { class: "ev meta sum" }, `⟳ сжатие началось на шаге ${e.step} · причина: ${REASON[e.reason] || e.reason} · контекст ≈ ${fmt(e.tokens_est)} / порог ${fmt(e.threshold)} / окно ${fmt(e.window)}`);
+    case "compaction": return renderCompaction(e);
+    case "compaction_deferred": return h("div", { class: "ev meta sum" }, `⚠ сжатие не освободило достаточно места (≈ ${fmt(e.tokens_after)} при пороге ${fmt(e.threshold)}): следующее — только при ≈ ${fmt(e.next_at)} токенов, чтобы не сжимать на каждом шаге. Окно ${fmt(e.window)} мало для этой задачи.`);
+    case "memory_access": return renderMemory(e);
+    case "tool_loaded": return h("div", { class: "ev meta f-load" }, `схема добавлена в контекст: ${e.tool}`);
+    case "tools_evicted": return null;  // shown in the compaction card
+    case "catalog_changed":
+      return h("div", { class: "ev ev-notice" }, `Каталог инструментов изменился на шаге ${e.step}: ` +
+        [(e.added || []).length ? "+ " + e.added.join(", ") : "", (e.removed || []).length ? "− " + e.removed.join(", ") : ""].filter(Boolean).join("  "));
+    case "notice": return h("div", { class: "ev ev-notice f-harness" }, e.text);
+    case "output_truncated": return h("div", { class: "ev meta f-harness" }, `вывод ${e.tool} обрезан (${fmt(e.chars)} симв.) — полный текст сохранён в файл`);
+    case "rerouted_call": return null;
+    case "tool_error": return null;
+    case "context_overflow": return h("div", { class: "ev ev-error" }, `Переполнение контекста на шаге ${e.step}: ${e.error || ""}`);
+    case "llm_error": case "error": return h("div", { class: "ev ev-error" }, `${e.kind === "llm_error" ? "Ошибка LLM" : "Ошибка"}: ${e.error || ""}`);
+    case "stuck": return h("div", { class: "ev ev-error" }, `Зацикливание: ${e.tool} повторяется с тем же результатом`);
+    case "source_failed": return h("div", { class: "ev ev-error" }, `Источник инструментов ${e.source} не запустился: ${e.error}`);
+    case "turn_end": {
+      const m = e.metrics || {};
+      return h("div", { class: "ev ev-end" + (e.status === "done" ? "" : " bad") },
+        h("b", {}, `Ход завершён: ${tStatus(e.status)}`), ` · шагов ${e.steps} · промпт ${fmt(m.prompt_tokens)} · ответ ${fmt(m.completion_tokens)} · сжатий ${m.compactions ?? 0}` + (m.cost_usd != null ? ` · стоимость ${money(m.cost_usd)}` : ""));
+    }
+    case "checks": {
+      const ch = e.checks || {};
+      return h("div", { class: "ev" }, details([h("b", {}, "Проверки бенчмарка"), h("span", { class: "badge " + (e.success ? "ok" : "err") }, `счёт ${e.score}`)],
+        [h("div", { class: "chips" }, ...Object.entries(ch).map(([k, v]) => h("span", { class: "chip", title: k, style: v ? "color:var(--ok)" : "color:var(--err)" }, (v ? "✓ " : "✗ ") + checkLabel(k))))], true));
+    }
+    default: return null;  // llm_request, tool_start: status bar only
+  }
+}
+
+const COMP_PARTS = [["tools", "схемы инструментов"], ["system", "системный промпт"], ["task", "задача"], ["state", "состояние агента"], ["summary", "саммари"], ["tools_block", "возвращённые схемы"], ["tail", "сообщения"]];
+function renderCompaction(e) {
+  const n = S.nav.compactions.length + 1;
+  S.nav.compactions.push({ i: e._i, n, e });
+  const W = e.window || Math.max(e.tokens_before, 1);
+  const comp = e.composition || {};
+  const after = h("div", { class: "bar" }, ...COMP_PARTS.map(([k]) => h("div", { class: "seg-b", title: `${k}: ${fmt(comp[k])}`, style: `width:${100 * (comp[k] || 0) / W}%;background:var(--c-${k})` })),
+    h("div", { class: "thr", style: `left:${100 * (e.threshold || 0) / W}%` }));
+  const before = h("div", { class: "bar" }, h("div", { class: "seg-b", style: `width:${Math.min(100, 100 * e.tokens_before / W)}%;background:#b9acd9` }),
+    h("div", { class: "thr", style: `left:${100 * (e.threshold || 0) / W}%` }));
+  const saved = e.tokens_before ? Math.round(100 * (1 - e.tokens_after / e.tokens_before)) : 0;
+  const stages = e.stages || ["summary"];
+  const methodNote = [
+    stages.includes("masking") ? `старые выводы инструментов заменены однострочными заглушками (${e.masked_outputs || 0}), длинные аргументы старых вызовов свёрнуты (${e.elided_args || 0}); оригиналы — в архиве, их находит recall` : null,
+    stages.includes("state") ? "старые ходы заменены состоянием агента: файлы, тесты, действия, ошибки — харнесс записал их сам, без LLM" : null,
+    stages.includes("summary") ? ({ prefix: "саммари написано моделью как продолжение закэшированного префикса", transcript: "история уже не помещалась: саммари по сжатой стенограмме", mechanical: "LLM недоступна: механическое саммари" }[e.method] || e.method) : null,
+    e.summary_truncated ? "⚠ саммари обрезано лимитом ответа" : null,
+    e.fits === false ? "⚠ даже после сжатия контекст выше порога: окно слишком мало для постоянной части (системный промпт, задача, схемы)" : null,
+  ].filter(Boolean);
+  return h("div", { class: "ev ev-comp", id: "comp-" + n }, h("div", { class: "card" },
+    h("div", { class: "hd" }, h("span", { class: "ttl" }, `Сжатие контекста №${n}`), h("span", { class: "badge comp" }, "шаг " + e.step),
+      h("span", { class: "badge comp" }, REASON[e.reason] || e.reason),
+      e.strategy ? h("span", { class: "badge comp" }, STRATEGY[e.strategy] || e.strategy) : null,
+      h("span", { class: "badge " + (e.llm_used ? "comp" : "ok") }, e.llm_used ? "с вызовом LLM" : "без LLM")),
+    h("div", { class: "bd" },
+      h("div", {}, h("b", {}, `${fmt(e.tokens_before)} → ${fmt(e.tokens_after)} токенов`), ` (−${saved}%) · в архив ушло сообщений: ${e.dropped_messages} · оставлено последних: ${e.kept_messages}` + (e.masked_outputs ? ` · скрыто выводов: ${e.masked_outputs}` : "")),
+      h("div", { class: "chips" }, ...stages.map(s => h("span", { class: "chip" }, STAGE[s] || s))),
+      ...methodNote.map(x => h("div", { class: "meta" }, x)),
+      e.target ? h("div", { class: "meta" }, `цель после сжатия ≈ ${fmt(e.target)} токенов · порог ${fmt(e.threshold)} · окно ${fmt(e.window)}`) : null,
+      h("div", { class: "bars" }, "до", before, "после", after),
+      h("div", { class: "legend" }, ...COMP_PARTS.map(([k, l]) => h("span", {}, h("i", { style: `background:var(--c-${k})` }), `${l} ${kfmt(comp[k] || 0)}`)),
+        h("span", {}, h("i", { style: "background:none;border-left:2px dashed var(--err);border-radius:0" }), "порог")),
+      e.dropped_messages && (e.tools_reinjected || []).length ? h("div", {}, h("div", { class: "lbl" }, "схемы возвращены в контекст (использовались недавно)"), h("div", { class: "chips" }, ...e.tools_reinjected.map(t => h("span", { class: "chip" }, t)))) : null,
+      e.dropped_messages && (e.tools_evicted || []).length ? h("div", {}, h("div", { class: "lbl" }, "вытеснены (давно не использовались, находятся через search_tools)"), h("div", { class: "chips" }, ...e.tools_evicted.map(t => h("span", { class: "chip gone" }, t)))) : null,
+      e.summary ? h("details", {}, h("summary", { style: "cursor:pointer;margin-top:8px;font-size:12.5px" }, `Саммари, написанное моделью (${fmt(e.summary_tokens)} токенов)`), h("div", { class: "bubble md-bubble", style: "margin-top:6px" }, md(e.summary))) : null,
+      (e.notes || []).length ? h("details", {}, h("summary", { style: "cursor:pointer;margin-top:8px;font-size:12.5px" }, `Собственные заметки агента из выброшенных ходов (${e.notes.length})`), h("div", { class: "bubble md-bubble", style: "margin-top:6px" }, md(e.notes.map(x => "- " + x).join("\n")))) : null,
+      e.archive ? h("button", { class: "ghost", style: "margin-top:8px", onclick: () => showArchive(e.archive) }, `Архив: оригиналы ${e.dropped_messages ? "выброшенных и скрытых" : "скрытых"} сообщений`) : null)));
+}
+
+function renderMemory(e) {
+  S.nav.memory.push({ i: e._i, e });
+  if (e.source === "recall") {
+    const hits = e.hits || [];
+    return h("div", { class: "ev ev-mem", id: "mem-" + e._i }, details(
+      [h("span", { class: "ttl" }, "Обращение к памяти"), h("span", { class: "badge mem" }, "recall"), h("span", { class: "tool-preview" }, `«${e.query}» → найдено в сжатой истории: ${hits.length}`)],
+      hits.length ? hits.map(x => h("div", {}, h("div", { class: "lbl" }, `сжатие №${x.compaction} · сообщение ${x.index} · ${ROLE[x.role] || x.role} · релевантность ${x.score}`), h("pre", {}, x.preview)))
+        : [h("div", { class: "meta" }, "ничего не найдено")], true));
+  }
+  return h("div", { class: "ev ev-mem", id: "mem-" + e._i }, details(
+    [h("span", { class: "ttl" }, "Обращение к памяти"), h("span", { class: "badge mem" }, "сохранённый вывод"), h("span", { class: "tool-preview" }, `${e.tool} читает сохранённый ранее полный вывод`)],
+    [h("pre", {}, json(e.args))]));
+}
+
+async function showArchive(path) {
+  try {
+    const r = await api(`/api/file?run=${encodeURIComponent(S.run)}&path=${encodeURIComponent(path)}`);
+    const msgs = JSON.parse(r.text);
+    modal(`Архивные сообщения — ${path}`, msgs.map((m, i) => h("div", {}, h("div", { class: "lbl" }, `№${i} · ${ROLE[m.role] || m.role}`),
+      m.content ? h("pre", {}, typeof m.content === "string" ? m.content : json(m.content)) : null,
+      ...(m.tool_calls || []).map(tc => h("pre", {}, `ВЫЗОВ ${tc.function.name}(${tc.function.arguments})`)))));
+  } catch (err) { alert(err.message); }
+}
+
+function modal(title, body) {
+  const bg = h("div", { class: "modal-bg", onclick: ev => { if (ev.target === bg) bg.remove(); } },
+    h("div", { class: "modal" }, h("div", { class: "mh" }, title, h("button", { class: "ghost", onclick: () => bg.remove() }, "Закрыть")), h("div", { class: "mb" }, body)));
+  document.body.append(bg);
+  return bg;
+}
+
+// ------------------------------------------------------------------ status / composer
+function runState() {
+  const r = S.runs.find(x => x.id === S.run);
+  let lastUser = -1, lastEnd = -1;
+  S.events.forEach((e, i) => { if (e.kind === "user_message") lastUser = i; if (e.kind === "turn_end") lastEnd = i; });
+  return { r, busy: (r && r.busy) || (lastUser > lastEnd && (!r || r.status === "running")), interactive: r && r.interactive };
+}
+function renderStatus() {
+  const bar = $("#statusbar"); if (!bar) return;
+  const { busy } = runState();
+  bar.innerHTML = "";
+  if (!S.run) return;
+  const last = [...S.events].reverse().find(e => !["llm_call", "tool_loaded", "output_truncated"].includes(e.kind));
+  if (busy && last) {
+    const what = last.kind === "llm_request" ? `ждём ответа LLM · шаг ${last.step} · контекст ≈ ${fmt(last.tokens_est)} токенов`
+      : last.kind === "tool_start" ? `выполняется инструмент ${last.tool} · шаг ${last.step}`
+      : last.kind === "compaction_start" ? "сжатие контекста: модель пишет саммари…"
+      : `работает · шаг ${last.step ?? ""}`;
+    bar.append(h("span", { class: "spinner" }), what);
+  } else if (last) {
+    bar.append(`событий в трассировке: ${S.events.length} · последнее: ${last.kind}`);
+  }
+}
+function renderComposer() {
+  const slot = $("#composer-slot"); if (!slot) return;
+  const { r, busy, interactive } = runState();
+  renderStatus();
+  if (!S.run || !interactive) {
+    slot.innerHTML = "";
+    if (S.run && r && r.kind === "session") slot.append(h("div", { class: "statusbar" }, "Сессия уже не активна на сервере (трассировка только для чтения)."));
+    return;
+  }
+  let ta = $("#composer-text");
+  if (!ta) {
+    slot.innerHTML = "";
+    ta = h("textarea", { id: "composer-text", placeholder: "Сообщение агенту… (Ctrl+Enter — отправить)", onkeydown: ev => { if (ev.key === "Enter" && (ev.ctrlKey || ev.metaKey)) sendMessage(); } });
+    slot.append(h("div", { class: "composer" }, ta, h("div", { class: "btns" },
+      h("button", { class: "primary", id: "send-btn", onclick: sendMessage }, "Отправить"),
+      h("button", { class: "danger", id: "stop-btn", onclick: stopRun }, "Стоп"))));
+  }
+  $("#send-btn").disabled = busy; $("#stop-btn").disabled = !busy;
+}
+async function sendMessage() {
+  const ta = $("#composer-text"); const text = ta.value.trim(); if (!text) return;
+  try { await api(`/api/${S.run}/message`, { method: "POST", body: { text } }); ta.value = ""; const tl = $("#timeline"); tl.scrollTop = tl.scrollHeight; }
+  catch (err) { alert(err.message); }
+  pollRuns();
+}
+async function stopRun() { try { await api(`/api/${S.run}/stop`, { method: "POST" }); } catch (err) { alert(err.message); } }
+
+// ------------------------------------------------------------------ inspector (stats + chart)
+function scheduleStats() { if (S.statsTimer) return; S.statsTimer = setTimeout(() => { S.statsTimer = null; renderStats(); renderComposer(); }, 150); }
+function renderStats() {
+  const box = $("#inspector"); if (!box) return;
+  box.innerHTML = "";
+  if (!S.run) { box.append(h("div", { class: "empty", style: "margin-top:40px" }, "Здесь появятся метрики")); return; }
+  const ev = S.events;
+  const calls = ev.filter(e => e.kind === "llm_call");
+  const agent = calls.filter(e => e.purpose === "agent"), summ = calls.filter(e => e.purpose === "summary");
+  const sum = (a, k) => a.reduce((s, e) => s + (e[k] || 0), 0);
+  const prompt = sum(calls, "prompt_tokens"), cached = sum(calls, "cached_tokens"), reuse = sum(calls, "reusable_prefix_est");
+  const priced = calls.filter(e => e.cost != null), cost = sum(priced, "cost");
+  const tools = ev.filter(e => e.kind === "tool_call");
+  const comps = ev.filter(e => e.kind === "compaction"), mem = ev.filter(e => e.kind === "memory_access");
+  const start = ev.find(e => e.kind === "run_start") || {};
+  const W = start.window || 0, T = start.threshold || 0;
+  const breaks = agent.slice(1).filter(e => !e.prefix_stable).length;
+  const lastPrompt = agent.length ? agent[agent.length - 1].prompt_tokens : 0;
+  const stat = (k, v, title) => h("div", { class: "stat", title: title || "" }, h("div", { class: "v" }, v), h("div", { class: "k" }, k));
+  box.append(h("div", { class: "insp-h", style: "margin-top:0" }, "Запуск"),
+    h("div", { class: "stats" },
+      stat("стоимость", priced.length ? money(cost) + (priced.length < calls.length ? "*" : "") : "–",
+        priced.length ? (priced.length < calls.length ? `провайдер сообщил стоимость для ${priced.length} из ${calls.length} вызовов` : "сумма usage.cost по всем вызовам LLM, включая саммари")
+                      : "провайдер не сообщает стоимость (usage.cost)"),
+      stat("шагов / вызовов LLM", `${Math.max(0, ...ev.map(e => e.step || 0))} / ${calls.length}`),
+      stat("контекст сейчас", W ? `${kfmt(lastPrompt)} · ${pct(lastPrompt, W)}` : kfmt(lastPrompt), "размер последнего промпта относительно окна"),
+      stat("токенов промпта", kfmt(prompt)), stat("токенов ответа", kfmt(sum(calls, "completion_tokens"))),
+      stat("из кэша (сервер)", cached ? `${kfmt(cached)} · ${pct(cached, prompt)}` : "–", "по данным кэша префикса на сервере"),
+      stat("общий префикс (оценка)", `${pct(reuse, prompt)}`, "доля токенов промпта, совпадающих с предыдущим запросом"),
+      stat("пересчётов префикса", `${breaks}`, "запросы агента, которые не смогли переиспользовать прошлый префикс"),
+      stat("сжатий", `${comps.length}`), stat("обращений к памяти", `${mem.length}`, "recall + чтение сохранённых выводов"),
+      stat("вызовов инструментов / ошибок", `${tools.length} / ${tools.filter(t => !t.ok).length}`)));
+  box.append(h("div", { class: "insp-h" }, "Размер контекста по шагам"), chart(agent, summ, comps, mem, W, T));
+  if (S.nav.compactions.length) {
+    box.append(h("div", { class: "insp-h" }, "Сжатия"));
+    for (const c of S.nav.compactions) box.append(h("div", { class: "list-row", onclick: () => document.getElementById("comp-" + c.n)?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+      h("span", { class: "badge comp" }, "#" + c.n), `шаг ${c.e.step} · ${kfmt(c.e.tokens_before)} → ${kfmt(c.e.tokens_after)} · ${METHOD[c.e.method] || c.e.method}`));
+  }
+  if (S.nav.memory.length) {
+    box.append(h("div", { class: "insp-h" }, "Обращения к памяти"));
+    for (const m of S.nav.memory) box.append(h("div", { class: "list-row", onclick: () => document.getElementById("mem-" + m.i)?.scrollIntoView({ behavior: "smooth", block: "center" }) },
+      h("span", { class: "badge mem" }, m.e.source === "recall" ? "recall" : "вывод"), short(m.e.source === "recall" ? `«${m.e.query}» → ${(m.e.hits || []).length}` : m.e.tool, 50)));
+  }
+  // tools in context
+  const loaded = new Map();
+  for (const e of ev) {
+    if (e.kind === "tool_loaded") loaded.set(e.tool, true);
+    if (e.kind === "compaction") for (const t of e.tools_evicted || []) loaded.set(t, false);
+    if (e.kind === "compaction") for (const t of e.tools_reinjected || []) loaded.set(t, true);
+  }
+  box.append(h("div", { class: "insp-h" }, "Инструменты в контексте"),
+    h("div", { class: "lbl", style: "margin-top:0" }, "нативные (неизменны)"), h("div", { class: "chips" }, ...(start.native_tools || []).map(t => h("span", { class: "chip" }, t))),
+    h("div", { class: "lbl" }, "загруженные схемы из каталога"), h("div", { class: "chips" }, ...[...loaded].map(([t, on]) => h("span", { class: "chip" + (on ? "" : " gone"), title: on ? "в контексте" : "вытеснена при сжатии" }, t))));
+}
+
+function chart(agent, summ, comps, mem, W, T) {
+  const w = 300, hh = 170, pl = 34, pr = 6, pt = 8, pb = 18;
+  const NS = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${w} ${hh}`); svg.setAttribute("width", "100%");
+  const el = (tag, a, text) => { const n = document.createElementNS(NS, tag); for (const k in a) n.setAttribute(k, a[k]); if (text !== undefined) n.textContent = text; svg.append(n); return n; };
+  if (!agent.length) { el("text", { x: w / 2 - 40, y: hh / 2 }, "вызовов LLM пока нет"); return svg; }
+  const steps = agent.map(c => c.step);
+  const x0 = Math.min(...steps), x1 = Math.max(...steps, x0 + 1);
+  const ymax = Math.max(W || 0, ...agent.map(c => c.prompt_tokens)) * 1.05 || 1;
+  const X = s => pl + (w - pl - pr) * (s - x0) / (x1 - x0), Y = v => pt + (hh - pt - pb) * (1 - v / ymax);
+  for (const f of [0, .5, 1]) { el("line", { x1: pl, x2: w - pr, y1: Y(ymax * f), y2: Y(ymax * f), stroke: "#eef0f4" }); el("text", { x: 2, y: Y(ymax * f) + 3 }, kfmt(ymax * f)); }
+  el("text", { x: pl, y: hh - 4 }, "шаг " + x0); el("text", { x: w - pr - 40, y: hh - 4 }, "шаг " + x1);
+  if (W) { el("line", { x1: pl, x2: w - pr, y1: Y(W), y2: Y(W), stroke: "#d64545", "stroke-width": 1 }); el("text", { x: w - pr - 40, y: Y(W) - 3, fill: "#d64545" }, "окно"); }
+  if (T) { el("line", { x1: pl, x2: w - pr, y1: Y(T), y2: Y(T), stroke: "#d64545", "stroke-dasharray": "4 3", "stroke-width": 1 }); el("text", { x: w - pr - 52, y: Y(T) - 3, fill: "#d64545" }, "порог"); }
+  for (const c of comps) el("line", { x1: X(c.step), x2: X(c.step), y1: pt, y2: hh - pb, stroke: "#7b4fd6", "stroke-width": 1.5, "stroke-dasharray": "2 2" });
+  const cachedPts = agent.filter(c => c.cached_tokens).map(c => `${X(c.step)},${Y(c.cached_tokens)}`).join(" ");
+  if (cachedPts) el("polyline", { points: cachedPts, fill: "none", stroke: "#9ed7b4", "stroke-width": 1.5 });
+  el("polyline", { points: agent.map(c => `${X(c.step)},${Y(c.prompt_tokens)}`).join(" "), fill: "none", stroke: "#2f6fed", "stroke-width": 1.8 });
+  for (const c of agent) { const p = el("circle", { cx: X(c.step), cy: Y(c.prompt_tokens), r: c.prefix_stable ? 1.6 : 3, fill: c.prefix_stable ? "#2f6fed" : "#d64545" }); const t = document.createElementNS(NS, "title"); t.textContent = `шаг ${c.step}: промпт ${fmt(c.prompt_tokens)}, из кэша ${fmt(c.cached_tokens)}${c.prefix_stable ? "" : " (префикс пересчитан)"}`; p.append(t); }
+  for (const c of summ) el("rect", { x: X(c.step) - 3, y: Y(c.prompt_tokens) - 3, width: 6, height: 6, fill: "#7b4fd6" });
+  for (const m of mem) el("path", { d: `M${X(m.step)},${hh - pb - 2} l4,-7 l4,7 z`, fill: "#e0a030", transform: "translate(-4,0)" });
+  const lg = document.createElement("div"); lg.className = "legend";
+  lg.innerHTML = `<span><i style="background:#2f6fed"></i>промпт</span><span><i style="background:#9ed7b4"></i>из кэша</span><span><i style="background:#d64545"></i>префикс пересчитан</span><span><i style="background:#7b4fd6"></i>сжатие / вызов саммари</span><span><i style="background:#e0a030"></i>обращение к памяти</span>`;
+  const wrap = document.createElement("div"); wrap.append(svg, lg); return wrap;
+}
+
+// ------------------------------------------------------------------ new session
+function openNewSession() {
+  const st = (S.cfg && S.cfg.settings) || {};
+  const f = h("div", { class: "form" },
+    h("label", {}, "Рабочая папка", h("select", { id: "ns-ws", onchange: ev => { $("#ns-path-row").style.display = ev.target.value === "path" ? "" : "none"; } },
+      h("option", { value: "fixture" }, "Проект из бенчмарка (inventory + MCP-трекер задач)"),
+      h("option", { value: "empty" }, "Пустая папка-песочница"),
+      h("option", { value: "path" }, "Существующая папка…"))),
+    h("label", { id: "ns-path-row", style: "display:none" }, "Путь к папке", h("input", { type: "text", id: "ns-path", placeholder: "D:\\projects\\my-repo" })),
+    h("div", { class: "row" },
+      h("label", {}, "Подача инструментов", h("select", { id: "ns-mode" }, h("option", { value: "dynamic" }, "dynamic (каталог + call_tool)"), h("option", { value: "static" }, "static (все инструменты нативно)"))),
+      h("label", {}, "Модель", h("input", { type: "text", id: "ns-model", value: st.model || "", placeholder: "из .env" }))),
+    h("div", { class: "row" },
+      h("label", {}, "Окно контекста", h("input", { type: "number", id: "ns-window", value: st.context_window || 32768 })),
+      h("label", {}, "Сжатие", h("select", { id: "ns-strategy" },
+        ...Object.entries({ hybrid: "гибридное: маскирование, LLM при нехватке", masking: "без LLM: маскирование + состояние", summary: "саммари от модели каждый раз" })
+          .map(([v, l]) => h("option", { value: v, selected: (st.compaction_strategy || "hybrid") === v }, l)))),
+      h("label", {}, "Макс. шагов за ход", h("input", { type: "number", id: "ns-steps", value: st.max_steps || 150 })),
+      h("label", {}, "Макс. токенов ответа", h("input", { type: "number", id: "ns-maxtok", value: st.max_tokens || 4096 }))),
+    h("label", {}, "Где выполнять команды агента", h("select", { id: "ns-sandbox" },
+      h("option", { value: "docker", selected: st.sandbox !== "none" }, "В Docker-песочнице (изоляция, без сети)"),
+      h("option", { value: "none", selected: st.sandbox === "none" }, "На этом компьютере (без изоляции)"))),
+    h("label", { class: "check" }, h("input", { type: "checkbox", id: "ns-comp", checked: st.compaction !== false }), "Сжатие контекста (+ recall по сжатой истории)"),
+    h("label", {}, "Доп. поля запроса (JSON, необязательно)", h("input", { type: "text", id: "ns-extra", value: st.extra_body || "", placeholder: '{"reasoning": {"effort": "low"}}' })),
+    h("label", {}, "Первое сообщение (необязательно)", h("textarea", { id: "ns-msg", rows: 4, placeholder: "например: закрой все открытые задачи в трекере" })),
+    h("div", { class: "err-text", id: "ns-err" }),
+    h("button", { class: "primary", onclick: createSession }, "Создать сессию"));
+  modal("Новая чат-сессия", f);
+  if (S.cfg && !S.cfg.llm_configured) $("#ns-err").textContent = "LLM_MODEL не задан в .env — укажите его там или заполните поле «Модель».";
+}
+async function createSession() {
+  const body = { workspace: $("#ns-ws").value, workdir: $("#ns-path").value, tool_mode: $("#ns-mode").value, model: $("#ns-model").value,
+    context_window: $("#ns-window").value, max_steps: $("#ns-steps").value, max_tokens: $("#ns-maxtok").value,
+    compaction: $("#ns-comp").checked, compaction_strategy: $("#ns-strategy").value, sandbox: $("#ns-sandbox").value, extra_body: $("#ns-extra").value.trim(), message: $("#ns-msg").value.trim() };
+  try {
+    $("#ns-err").textContent = $("#ns-sandbox").value === "docker" ? "создаю… (запуск контейнера песочницы)" : "создаю…";
+    const r = await api("/api/sessions", { method: "POST", body });
+    document.querySelector(".modal-bg")?.remove();
+    await pollRuns();
+    location.hash = "run=" + r.id; openRun(r.id);
+  } catch (err) { $("#ns-err").textContent = err.message; }
+}
+
+// ------------------------------------------------------------------ benchmarks
+function renderBenchView() {
+  if (S.es) { S.es.close(); S.es = null; }
+  const L = $("#layout"); L.className = "layout bench"; L.innerHTML = "";
+  const info = (S.cfg && S.cfg.benchmark) || {};
+  const nModes = ((S.cfg && S.cfg.bench_modes) || []).length || 5;
+  L.append(h("aside", {},
+    h("div", { class: "form" }, h("b", {}, info.title || "Бенчмарк"),
+      h("div", { class: "hint" }, `Задача прогоняется во всех ${nModes} режимах — от исходного main.py до полного харнесса — и сравнивается по успешности, токенам и стоимости.`),
+      h("label", {}, "Повторов каждого режима", h("input", { type: "number", id: "bm-rep", value: 1, min: 1 })),
+      h("details", {}, h("summary", { class: "hint", style: "cursor:pointer" }, "Дополнительно"),
+        h("div", { class: "row", style: "margin-top:6px" },
+          h("label", {}, "Окно контекста", h("input", { type: "number", id: "bm-win", value: 16384 })),
+          h("label", {}, "Макс. шагов", h("input", { type: "number", id: "bm-steps", value: 100 }))),
+        h("label", { class: "check", style: "margin-top:6px" }, h("input", { type: "checkbox", id: "bm-fake" }), "фейковая LLM (только проверка конвейера)")),
+      h("div", { class: "err-text", id: "bm-err" }),
+      h("button", { class: "primary", onclick: startBench }, "Запустить"),
+      h("button", { class: "ghost", onclick: () => { S.benchSel = null; location.hash = "bench"; renderBenchList(); showBenchInfo(); } }, "Описание бенчмарка")),
+    h("div", { class: "insp-h", style: "padding:0 12px" }, "Серии"), h("div", { id: "bench-list" })),
+    h("main", {}, h("div", { class: "pad", id: "bench-detail" })));
+  renderBenchList();
+  if (S.benchSel) loadBenchDetail(); else showBenchInfo();
+}
+const checkLabel = k => ((S.cfg && S.cfg.benchmark && S.cfg.benchmark.checks) || {})[k] || k;
+function showBenchInfo() {
+  const box = $("#bench-detail"); if (!box) return;
+  const b = (S.cfg && S.cfg.benchmark) || null;
+  box.innerHTML = "";
+  if (!b) { box.append(h("div", { class: "empty" }, "Описание бенчмарка недоступно.")); return; }
+  const table = (head, rows) => h("table", { class: "t" }, h("tr", {}, ...head.map(x => h("th", {}, x))), ...rows.map(r => h("tr", {}, ...r.map(c => h("td", {}, c)))));
+  box.append(h("div", { class: "doc" },
+    h("h2", {}, b.title), h("p", {}, b.summary),
+    h("h3", {}, "Задача — запрос пользователя к агенту"), h("pre", {}, b.task),
+    h("h3", {}, "Проект"), h("ul", {}, ...b.project.map(x => h("li", {}, x))),
+    h("h3", {}, "Почему задача длинная"), h("p", {}, b.why_long),
+    h("h3", {}, "Как запускается"), h("ul", {}, ...b.how.map(x => h("li", {}, x))),
+    h("h3", {}, "Режимы (прогоняются все)"), table(["режим", "что это"], Object.entries(b.modes)),
+    h("h3", {}, "Что измеряем"), table(["метрика", "смысл"], b.metrics),
+    h("h3", {}, `Проверки результата (${Object.keys(b.checks).length})`), table(["проверка", "что проверяет"], Object.entries(b.checks))));
+}
+function renderBenchList() {
+  const box = $("#bench-list"); if (!box) return; box.innerHTML = "";
+  if (!S.bench.length) box.append(h("div", { class: "empty", style: "margin-top:20px" }, "Серий пока нет"));
+  for (const b of S.bench) box.append(h("div", { class: "run-item" + (b.id === S.benchSel ? " active" : ""), onclick: () => { S.benchSel = b.id; location.hash = "bench=" + b.id; renderBenchList(); loadBenchDetail(); } },
+    h("div", { class: "t" }, b.id), h("div", { class: "m" }, h("span", { class: "dot " + statusClass(b.status) }), tStatus(b.status), h("span", { class: "badge" }, short((b.args || []).join(" "), 60)))));
+}
+async function startBench() {
+  const fake = $("#bm-fake").checked, n = ((S.cfg && S.cfg.bench_modes) || []).length || 5;
+  const model = (S.cfg && S.cfg.settings && S.cfg.settings.model) || "модель из .env";
+  if (!fake && !confirm(`Запустить реальный прогон: ${n} режимов × ${$("#bm-rep").value} повтор(ов) на ${model}?\nЭто платные вызовы LLM, прогон займёт несколько минут.`)) return;
+  try {
+    const r = await api("/api/bench", { method: "POST", body: { repeats: $("#bm-rep").value, context_window: $("#bm-win").value, max_steps: $("#bm-steps").value, fake: $("#bm-fake").checked } });
+    S.benchSel = r.id; location.hash = "bench=" + r.id; await pollBench(); loadBenchDetail();
+  } catch (err) { $("#bm-err").textContent = err.message; }
+}
+async function pollBench() { try { S.bench = await api("/api/bench"); } catch { return; } if (S.view === "bench") renderBenchList(); }
+async function loadBenchDetail() {
+  if (!S.benchSel || S.view !== "bench") return;
+  let d; try { d = await api("/api/bench/" + S.benchSel); } catch (err) { return; }
+  const box = $("#bench-detail"); if (!box) return;
+  const cols = [["mode", "режим"], ["run", "запуск"], ["status", "статус"], ["score", "счёт"], ["cost_usd", "стоимость"], ["steps", "шагов"], ["prompt_tokens", "промпт"], ["completion_tokens", "ответ"], ["cached_tokens_reported", "из кэша"], ["compactions", "сжатий"], ["compactions_llm", "из них с LLM"], ["prefix_breaks", "пересчётов префикса"], ["memory_accesses", "к памяти"], ["wall_time_s", "время, с"]];
+  box.innerHTML = "";
+  box.append(h("div", { style: "display:flex;gap:10px;align-items:center;margin-bottom:10px" }, h("b", { style: "font-size:15px" }, "Серия " + d.id),
+    h("span", { class: "dot " + statusClass(d.status) }), tStatus(d.status),
+    (() => { const c = d.runs.filter(r => r.cost_usd != null); return c.length ? h("span", { class: "badge acc", title: `сумма по ${c.length} запускам с известной стоимостью` }, "стоимость серии " + money(c.reduce((s, r) => s + r.cost_usd, 0))) : null; })(), d.status === "running" ? h("button", { class: "danger", onclick: async () => { await api(`/api/bench/${d.id}/stop`, { method: "POST" }); loadBenchDetail(); } }, "Стоп") : null),
+    h("table", { class: "t" }, h("tr", {}, ...cols.map(([, l]) => h("th", {}, l))),
+      ...d.runs.map(r => h("tr", { class: "click", title: "открыть живую трассировку", onclick: () => { S.run = r.id; location.hash = "run=" + r.id; setView("runs"); } },
+        ...cols.map(([k]) => h("td", {}, k.endsWith("tokens") || k === "cached_tokens_reported" ? fmt(r[k]) : k === "status" ? tStatus(r[k]) : k === "cost_usd" ? money(r[k]) : (r[k] ?? "")))))),
+    d.results_md ? h("div", {}, h("div", { class: "insp-h" }, "Сводка (results.md)"), mdTables(d.results_md)) : h("span"),
+    h("div", { class: "insp-h" }, "Лог раннера"), h("pre", {}, d.log || "(пусто)"));
+}
+const MD_HEAD = { mode: "режим", runs: "запусков", success: "успех", score: "счёт", steps: "шагов", prompt_tok: "токенов промпта",
+  completion_tok: "токенов ответа", "cached_tok(server)": "из кэша (сервер)", "reusable_prefix(est)": "общий префикс (оценка)",
+  prefix_breaks: "пересчётов префикса", compactions: "сжатий", compactions_llm: "сжатий с LLM", peak_prompt: "пик промпта", tool_errors: "ошибок инструментов",
+  wall_s: "время, с", statuses: "статусы", cost_usd: "стоимость, $ (среднее)", check: "проверка", "Per-check pass rate:": "Доля прохождения по каждой проверке:" };
+const trLine = s => s.replace(/^Total cost: \$([\d.]+) \((\d+) of (\d+) runs report cost; cost_usd column = mean per run\)$/,
+  "Общая стоимость: $$$1 (стоимость известна для $2 из $3 запусков; колонка «стоимость» — среднее на запуск)");
+function mdTables(md) {
+  const out = h("div", {}); let rows = [];
+  const flush = () => { if (!rows.length) return; const t = h("table", { class: "t", style: "margin-bottom:12px" });
+    rows.filter(r => !/^\|?\s*-+/.test(r.replace(/\|/g, "").trim()) || r.replace(/[|\-\s]/g, "")).forEach((r, i) => {
+      const cells = r.trim().replace(/^\||\|$/g, "").split("|").map(c => c.trim());
+      if (cells.every(c => /^-*$/.test(c))) return;
+      t.append(h("tr", {}, ...cells.map((c, j) => h(i === 0 ? "th" : "td", j === 0 && i > 0 && checkLabel(c) !== c ? { title: c } : {}, i === 0 ? (MD_HEAD[c] || c) : j === 0 ? checkLabel(c) : c)))); });
+    out.append(t); rows = []; };
+  for (const line of md.split("\n")) { if (line.trim().startsWith("|")) rows.push(line); else { flush(); if (line.trim()) out.append(h("div", { class: "meta", style: "margin:6px 0" }, MD_HEAD[line.trim()] || trLine(line))); } }
+  flush(); return out;
+}
+
+// ------------------------------------------------------------------ boot
+async function boot() {
+  try { S.cfg = await api("/api/config"); } catch { }
+  $("#model-info").textContent = S.cfg ? (S.cfg.settings.model ? `модель: ${S.cfg.settings.model} · ${S.cfg.settings.base_url} · ${S.cfg.settings.sandbox === "docker" ? "песочница Docker" : "без изоляции"}` : "LLM не настроена (.env)") : "";
+  const hs = location.hash.slice(1);
+  await Promise.all([pollRuns(), pollBench()]);
+  if (hs.startsWith("bench")) { S.benchSel = hs.split("=")[1] || null; setView("bench"); }
+  else { S.run = hs.startsWith("run=") ? decodeURIComponent(hs.slice(4)) : null; setView("runs"); }
+  window.addEventListener("hashchange", () => {
+    const x = location.hash.slice(1);
+    if (x.startsWith("run=") && decodeURIComponent(x.slice(4)) !== S.run) { S.run = decodeURIComponent(x.slice(4)); if (S.view !== "runs") setView("runs"); else openRun(S.run); }
+    else if (x.startsWith("bench") && S.view !== "bench") { S.benchSel = x.split("=")[1] || S.benchSel; setView("bench"); }
+  });
+  setInterval(pollRuns, 2500);
+  setInterval(() => { pollBench(); if (S.view === "bench") loadBenchDetail(); }, 3000);
+}
+boot();
+</script>
+</body>
+</html>
