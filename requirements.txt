@@ -1,0 +1,4 @@
+requests>=2.31
+jsonschema>=4.20
+mcp>=2.0
+pytest>=8.0
