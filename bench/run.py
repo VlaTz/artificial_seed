@@ -286,7 +286,7 @@ def main(argv=None) -> int:
     ap.add_argument("--report-only", action="store_true")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
-    out = Path(a.out)
+    out = Path(a.out).resolve()  # legacy mode chdirs into the workspace: relative paths would break
     # tools and legacy shell must find the same python (with pytest) as the harness
     os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
 
