@@ -14,6 +14,8 @@ WRITE_ACTIONS = {"write_file": "written", "edit_file": "edited", "regex_replace"
                  "append_file": "appended", "delete_path": "deleted", "sqlite_execute": None}
 READ_ONLY_PREFIXES = ("get", "list", "search", "find", "read", "show", "describe", "query", "fetch")
 SKIP = {"search_tools", "load_skill", "recall", "current_datetime", "environment_info", "calculator"}
+REF_CHARS = 1500         # one fetched record kept verbatim up to this size
+REF_TOTAL_CHARS = 9000   # all of them (~2-3k tokens); the oldest are dropped first
 
 
 def _args(raw) -> dict:
@@ -57,6 +59,9 @@ class AgentState:
         self.commands: deque[str] = deque(maxlen=max_items)
         self.actions: deque[str] = deque(maxlen=max_items * 2)  # side effects outside files: tracker, db, git
         self.errors: deque[str] = deque(maxlen=max_items // 2)
+        # Task data read from external sources (issue tracker, MCP read tools): the requirements of the work.
+        # Kept verbatim so a compaction does not make the agent fetch it all again (extra steps + cache misses).
+        self.references: OrderedDict[str, str] = OrderedDict()
 
     def user(self, text: str, first: bool) -> None:
         if not first:
@@ -96,6 +101,13 @@ class AgentState:
             self.actions.append(f"step {step}: {name}({_brief(args)}) -> {_first_line(result, 80)}")
         elif "__" in name and not name.split("__", 1)[1].startswith(READ_ONLY_PREFIXES):
             self.actions.append(f"step {step}: {name}({_brief(args)}) -> {_first_line(result, 80)}")
+        elif "__" in name:  # read-only call to an external source: keep its latest result verbatim
+            key = f"{name}({_brief(args, 100)})"
+            text = (result or "").strip()
+            self.references.pop(key, None)
+            self.references[key] = f"[step {step}] " + (text if len(text) <= REF_CHARS else text[:REF_CHARS] + "…[cut]")
+            while sum(len(v) for v in self.references.values()) > REF_TOTAL_CHARS and len(self.references) > 1:
+                self.references.popitem(last=False)
 
     def render(self) -> str:
         out = []
@@ -111,6 +123,9 @@ class AgentState:
             out.append("Recent commands:\n" + "\n".join(f"- {c}" for c in self.commands))
         if self.errors:
             out.append("Recent tool errors:\n" + "\n".join(f"- {e}" for e in self.errors))
+        if self.references:
+            out.append("Data you fetched from external sources (latest result of each call, verbatim; re-fetch only "
+                       "if it may have changed since):\n" + "\n\n".join(f"### {k}\n{v}" for k, v in self.references.items()))
         if self.reads:
             out.append("Files read: " + ", ".join(f"{p}×{n}" if n > 1 else p for p, n in list(self.reads.items())[-30:]))
         if not out:

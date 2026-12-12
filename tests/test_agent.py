@@ -353,5 +353,42 @@ def test_agent_state_records_facts_without_llm():
     assert "also update the README" in text and "task" not in text.split("Later user messages")[0]
     assert "src/a.py: edited (step 2)" in text
     assert "1 failed, 4 passed" in text
-    assert "tracker__resolve_issue" in text and "tracker__list_issues" not in text
+    side_effects = text.split("Side effects")[1].split("\n\n")[0]
+    assert "tracker__resolve_issue" in side_effects and "tracker__list_issues" not in side_effects
+    assert "### tracker__list_issues()" in text   # read-only fetch: kept as task data, not as a side effect
     assert "git status -> exit 0" in text and "File not found" in text
+
+
+def test_agent_state_keeps_fetched_task_data_verbatim():
+    from harness.state import AgentState
+    st = AgentState()
+    for i in range(1, 9):
+        st.observe(i, "call_tool", {"name": "tracker__get_issue", "arguments": {"issue_id": f"ISSUE-{i}"}},
+                   f"ISSUE-{i} [open] Title {i}\n\nRequirement number {i}: must do X{i}.", True)
+    st.observe(9, "call_tool", {"name": "tracker__get_issue", "arguments": {"issue_id": "ISSUE-1"}},
+               "ISSUE-1 [resolved] Title 1\n\nRequirement number 1: must do X1.", True)
+    text = st.render()
+    assert all(f"must do X{i}." in text for i in range(1, 9))
+    assert "ISSUE-1 [resolved]" in text and "ISSUE-1 [open]" not in text   # one entry per call, latest wins
+    st.observe(10, "call_tool", {"name": "docs__read_page", "arguments": {"page": "big"}}, "y" * 20000, True)
+    assert len(st.render()) < 14000 and "…[cut]" in st.render()           # bounded
+
+
+def test_dropped_tracker_data_survives_compaction(settings, tmp_path):
+    """Regression: after compaction the agent re-read all tracker issues because their texts were dropped."""
+    settings.context_window, settings.max_tokens, settings.tool_output_max_tokens = 8000, 500, 1000
+    settings.compaction_strategy, settings.max_steps = "masking", 60
+    tracker = StaticProvider("tracker", [ToolSpec("tracker__get_issue", "Get an issue", params(["issue_id"], issue_id=("string", "id")),
+                                                  handler=lambda issue_id: f"{issue_id} [open]\n\nSECRET-REQUIREMENT-{issue_id}")])
+
+    def policy(msgs, tools, n):
+        if n <= 3:
+            return [call("call_tool", f"g{n}", name="tracker__get_issue", arguments={"issue_id": f"ISSUE-{n}"})]
+        return compaction_policy(30)(msgs, tools, n)
+    agent = Agent(settings, llm=FakeLLM(policy), metrics=Metrics(tmp_path / "run"))
+    agent.connect(tracker)
+    agent.run("x")
+    comp = compactions(agent)
+    assert any(e["dropped_messages"] > 0 for e in comp)
+    live = json.dumps(agent.messages)
+    assert all(f"SECRET-REQUIREMENT-ISSUE-{i}" in live for i in (1, 2, 3))
